@@ -1,0 +1,8 @@
+{{- if .Values.monitoring.serviceMonitor }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata: {name: {{ include "document-qa.name" . }}-backend}
+spec:
+  selector: {matchLabels: {{- include "document-qa.labels" . | nindent 4 }}}
+  endpoints: [{port: http, path: /metrics}]
+{{- end }}

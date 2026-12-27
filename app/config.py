@@ -26,6 +26,14 @@ class Settings:
     environment: str = os.getenv("ENVIRONMENT", "development")
     upload_dir: Path = Path(os.getenv("UPLOAD_DIR", "/tmp/document-qa-uploads"))
     max_upload_size_bytes: int = _positive_int("MAX_UPLOAD_SIZE_BYTES", 10 * 1024 * 1024)
+    database_url: str = os.getenv("DATABASE_URL", "")
+    openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
+    embedding_model: str = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
+    chat_model: str = os.getenv("CHAT_MODEL", "gpt-4o-mini")
+    chunk_size: int = _positive_int("CHUNK_SIZE", 1200)
+    chunk_overlap: int = _positive_int("CHUNK_OVERLAP", 200)
+    retrieval_k: int = _positive_int("RETRIEVAL_K", 5)
+    similarity_threshold: float = float(os.getenv("SIMILARITY_THRESHOLD", "0.25"))
 
 
 settings = Settings()

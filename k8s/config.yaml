@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: document-qa-config
+  namespace: document-qa
+data:
+  ENVIRONMENT: production
+  EMBEDDING_MODEL: text-embedding-3-small
+  CHAT_MODEL: gpt-4o-mini
+  UPLOAD_DIR: /tmp/document-qa-uploads
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: document-qa-secrets
+  namespace: document-qa
+type: Opaque
+stringData:
+  OPENAI_API_KEY: replace-me
+  DATABASE_URL: postgresql://document_qa:replace-me@postgres:5432/document_qa

@@ -1,90 +1,138 @@
 # Document Q&A Chatbot
 
-A production-oriented RAG application that lets users upload one or more PDFs and ask questions answered only from retrieved document sections. Answers include document names and page numbers.
+A production-oriented RAG application for uploading multiple PDF documents and asking questions grounded in their contents. The system extracts PDF text, creates overlapping chunks, stores embeddings in PostgreSQL with pgvector, retrieves relevant sections, and generates answers with document and page citations.
+
+## Current status
+
+Implemented:
+
+- FastAPI backend
+- Multi-PDF upload
+- PDF validation and size limits
+- Document metadata storage
+- Page-aware text extraction and chunking
+- OpenAI embeddings and pgvector search
+- Cross-document retrieval
+- Document listing and deletion
+- Streamlit frontend
+- Docker Compose
+- GitHub Actions CI/CD
+- Kubernetes manifests and Helm chart
+- Prometheus metrics and Grafana provisioning
+- Unit and integration tests with mocked LLM/database boundaries
+
+Not implemented yet:
+
+- Conversation IDs and persistent chat history
+- User authentication and document ownership
+- Public cloud deployment credentials
+
+The source code is hosted at [GitHub](https://github.com/mohammedbenbrahim/Document-Q-A-Chatbot). CI verifies tests, builds the container image, pushes it to GHCR, and validates Kubernetes manifests. The application is not automatically deployed to a public cloud until a Kubernetes cluster and credentials are configured.
 
 ## Architecture
 
 ```text
-Streamlit -> FastAPI -> pypdf -> overlapping chunks -> OpenAI embeddings
-                                      |                     |
-                                      +-> PostgreSQL + pgvector <- query embedding
-                                                                    |
-                                                        gpt-4o-mini + citations
+Streamlit UI
+     |
+     v
+FastAPI API
+     |
+     +-- pypdf extraction -> overlapping chunks
+     |                         |
+     |                         v
+     +------------------ PostgreSQL + pgvector
+                               |
+Question -> embedding -> cosine similarity search
+                               |
+                               v
+                       gpt-4o-mini answer
 ```
 
-The backend owns validation, PDF processing, retrieval, and answer generation. PostgreSQL stores chunk text, page metadata, and 1536-dimensional embeddings. Streamlit is a thin client of the API.
+The API stores document metadata in `documents` and links every chunk to its document with `document_id`. Deleting a document cascades to its chunks and removes the stored PDF.
 
 ## Features
 
-- FastAPI endpoints: `/health`, `/documents/upload`, `/documents`, `/documents/{document_id}`, `/chat`, and `/metrics`.
-- Multi-document upload with metadata, safe stored paths, duplicate filename protection, and cascading chunk deletion.
-- PDF signature, MIME type, filename, and upload-size validation.
-- Page-aware extraction with `pypdf` and configurable overlapping chunks.
-- OpenAI `text-embedding-3-small` vectors in PostgreSQL/pgvector.
-- Cosine-similarity retrieval and grounded `gpt-4o-mini` answers.
-- Explicit not-found response when no retrieved chunk passes the similarity threshold.
-- Citations containing source document names and page numbers.
-- Streamlit multi-file upload, document listing, and document deletion interface.
-- Docker Compose with PostgreSQL, API, UI, Prometheus, and Grafana.
-- GitHub Actions for linting, tests, image publishing, manifest validation, and manually approved deployment.
-- Kubernetes manifests and a configurable Helm chart with probes, resource limits, secrets, and persistent storage.
+- Upload one or multiple PDFs in a single request.
+- Reject unsafe paths, non-PDF files, malformed files, empty files, oversized files, and duplicate filenames.
+- Preserve source page numbers for extracted chunks.
+- Search across all uploaded documents.
+- Return document names and page numbers as citations.
+- List and delete uploaded documents.
+- Use environment variables for all secrets and runtime configuration.
+- Expose `/metrics` for Prometheus.
 
-## Local setup
+## Requirements
 
-Python 3.12 is the supported runtime:
+- Python 3.12 for the supported runtime
+- Docker Desktop for the easiest local/container run
+- PostgreSQL with the pgvector extension
+- OpenAI API key for embeddings and answer generation
+- Helm and `kubectl` for Kubernetes deployment
+
+## Environment variables
+
+Copy `.env.example` to `.env` and set values locally. Never commit `.env`.
+
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | OpenAI authentication | empty |
+| `DATABASE_URL` | PostgreSQL connection URL | empty |
+| `UPLOAD_DIR` | Stored PDF directory | `/tmp/document-qa-uploads` |
+| `MAX_UPLOAD_SIZE_BYTES` | Maximum PDF size | `10485760` |
+| `EMBEDDING_MODEL` | Embedding model | `text-embedding-3-small` |
+| `CHAT_MODEL` | Chat model | `gpt-4o-mini` |
+| `CHUNK_SIZE` | Chunk length | `1200` |
+| `CHUNK_OVERLAP` | Overlap length | `200` |
+| `RETRIEVAL_K` | Retrieved chunk count | `5` |
+| `SIMILARITY_THRESHOLD` | Minimum similarity | `0.25` |
+
+## Run with Docker Compose
+
+This starts the API, Streamlit frontend, PostgreSQL/pgvector, Prometheus, and Grafana:
+
+```bash
+export OPENAI_API_KEY="your-openai-key"
+docker compose up --build
+```
+
+Open:
+
+- Streamlit: http://localhost:8501
+- FastAPI documentation: http://localhost:8000/docs
+- Prometheus: http://localhost:9090
+- Grafana: http://localhost:3000
+
+Named Docker volumes persist PostgreSQL data, uploaded PDFs, and Grafana data.
+
+## Run without Docker
 
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-```
-
-For API-only development, set `UPLOAD_DIR` and run:
-
-```bash
 uvicorn app.main:app --reload
 ```
 
-Open [http://localhost:8000/docs](http://localhost:8000/docs) for interactive API documentation.
-
-## Docker Compose
-
-Set the key without committing it:
+In another terminal:
 
 ```bash
-export OPENAI_API_KEY="your-key"
-docker compose up --build
+API_URL=http://localhost:8000 streamlit run app/ui.py
 ```
 
-Services:
+Without `DATABASE_URL` and `OPENAI_API_KEY`, the health endpoint and upload validation work, but document indexing and chat are unavailable.
 
-- Streamlit: [http://localhost:8501](http://localhost:8501)
-- FastAPI/OpenAPI: [http://localhost:8000/docs](http://localhost:8000/docs)
-- Prometheus: [http://localhost:9090](http://localhost:9090)
-- Grafana: [http://localhost:3000](http://localhost:3000)
+## API endpoints
 
-PostgreSQL data, uploaded PDFs, and Grafana data use named volumes.
+### `GET /health`
 
-## Environment variables
-
-| Variable | Purpose | Default |
-| --- | --- | --- |
-| `OPENAI_API_KEY` | OpenAI authentication; never commit it | empty |
-| `DATABASE_URL` | PostgreSQL connection string | empty |
-| `UPLOAD_DIR` | Local PDF storage directory | `/tmp/document-qa-uploads` |
-| `MAX_UPLOAD_SIZE_BYTES` | Maximum upload size | `10485760` |
-| `EMBEDDING_MODEL` | Embedding model | `text-embedding-3-small` |
-| `CHAT_MODEL` | Answer model | `gpt-4o-mini` |
-| `CHUNK_SIZE` / `CHUNK_OVERLAP` | Chunking controls | `1200` / `200` |
-| `RETRIEVAL_K` | Number of candidate chunks | `5` |
-| `SIMILARITY_THRESHOLD` | Minimum cosine similarity | `0.25` |
-
-## API
+```bash
+curl http://localhost:8000/health
+```
 
 ### `POST /documents/upload`
 
-Upload one or more PDF files. The legacy `file` field remains supported for one file; use repeated `files` fields for a batch:
+The legacy `file` field supports one PDF. Use repeated `files` fields for multiple PDFs:
 
 ```bash
 curl -X POST http://localhost:8000/documents/upload \
@@ -92,45 +140,47 @@ curl -X POST http://localhost:8000/documents/upload \
   -F 'files=@second.pdf'
 ```
 
-The response contains a `documents` array. Each item includes a generated document ID, original filename, stored filename, file size, extracted page count, chunk count, and indexing status. Unsafe paths, non-PDF files, empty files, oversized files, and duplicate filenames are rejected.
+The response contains a `documents` array with each document ID, filename, stored filename, size, page count, chunk count, and indexing status.
 
 ### `GET /documents`
-
-Lists all uploaded document metadata:
 
 ```bash
 curl http://localhost:8000/documents
 ```
 
-Each document includes `id`, `filename`, `stored_path`, `file_size`, and `uploaded_at`.
+Returns document metadata: `id`, `filename`, `stored_path`, `file_size`, and `uploaded_at`.
 
 ### `DELETE /documents/{document_id}`
-
-Deletes the document metadata, all linked chunks through the database foreign key, and the stored PDF:
 
 ```bash
 curl -X DELETE http://localhost:8000/documents/DOCUMENT_UUID
 ```
 
+Deletes the metadata, linked chunks, and stored PDF.
+
 ### `POST /chat`
 
-```json
-{"question": "What is the cancellation policy?"}
+```bash
+curl -X POST http://localhost:8000/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"What does the document say about cancellation?"}'
 ```
 
-Response:
+Example response:
 
 ```json
 {
   "answer": "...",
   "found": true,
-  "citations": [{"document_name": "policy.pdf", "page_number": 4}]
+  "citations": [
+    {"document_name": "policy.pdf", "page_number": 4}
+  ]
 }
 ```
 
-When no relevant context is found, the API returns `found: false` and a clear not-found answer. Empty or whitespace-only questions are rejected with HTTP 422.
+If no relevant document context is found, the API returns `found: false` and a clear not-found answer.
 
-## Testing and quality
+## Testing
 
 ```bash
 pytest -q
@@ -138,68 +188,91 @@ ruff check .
 python -m compileall -q app
 ```
 
-Tests cover health, single and multi-file upload, upload validation, document listing, document deletion, request validation, chunking, retrieval, and mocked LLM citations. OpenAI and database boundaries are isolated in `app/rag.py` and `app/database.py`.
-
-Manual API smoke tests:
-
-```bash
-curl http://localhost:8000/health
-curl -X POST http://localhost:8000/documents/upload -F 'files=@sample.pdf'
-curl http://localhost:8000/documents
-curl -X DELETE http://localhost:8000/documents/DOCUMENT_UUID
-curl -X POST http://localhost:8000/chat \
-  -H 'Content-Type: application/json' \
-  -d '{"question":"What does the document say?"}'
-```
-
-Run the Streamlit client with:
-
-```bash
-API_URL=http://localhost:8000 streamlit run app/ui.py
-```
+The tests cover health checks, single and multi-file upload, validation, duplicate filenames, document listing, document deletion, chunking, retrieval, and mocked LLM citations.
 
 ## CI/CD
 
-`.github/workflows/ci-cd.yml` runs dependency installation, Ruff, pytest, Docker image build/push to GHCR, Helm linting, and client-side Kubernetes validation. Deployment runs only from a manually dispatched workflow in the protected `production` environment.
+`.github/workflows/ci-cd.yml` runs on pushes to `main`, pull requests, and manual dispatches. It:
 
-## Kubernetes and Helm
+1. Installs Python dependencies.
+2. Runs Ruff and pytest.
+3. Builds the Docker image.
+4. Pushes the image to GitHub Container Registry.
+5. Lints and renders the Helm chart.
+6. Validates Kubernetes manifests with kubeconform.
+7. Provides a manual deployment job.
 
-Raw manifests are in `k8s/`. Replace placeholder secrets before applying them:
+The public repository can use standard GitHub-hosted Actions runners without charge, subject to GitHub usage policies and limits. OpenAI API usage and cloud hosting are separate costs.
+
+## Deploy to a public Kubernetes cluster
+
+You need a managed or self-hosted Kubernetes cluster. Configure `kubectl` so this works first:
 
 ```bash
-kubectl apply -f k8s/namespace.yaml
-kubectl -n document-qa create secret generic document-qa-secrets \
-  --from-literal=OPENAI_API_KEY="$OPENAI_API_KEY" \
-  --from-literal=DATABASE_URL='postgresql://document_qa:CHANGE_ME@postgres:5432/document_qa' \
-  --dry-run=client -o yaml | kubectl apply -f -
-kubectl apply -f k8s/
+kubectl get nodes
 ```
 
-Helm deployment:
+Then deploy the Helm chart:
 
 ```bash
-helm upgrade --install document-qa-chatbot helm/document-qa-chatbot \
-  --namespace document-qa --create-namespace \
+helm upgrade --install document-qa-chatbot \
+  helm/document-qa-chatbot \
+  --namespace document-qa \
+  --create-namespace \
   --set openaiApiKey="$OPENAI_API_KEY" \
   --set database.password='CHANGE_ME'
 ```
 
-For real environments, use an external secret manager or sealed secrets instead of storing values in shell history.
+Check deployment status:
+
+```bash
+kubectl get pods -n document-qa
+kubectl get services -n document-qa
+```
+
+The current GitHub Actions deploy job is intentionally not connected to a cloud provider. Before using it, add provider-specific authentication, such as a kubeconfig or cloud login action, through GitHub Secrets. Do not commit kubeconfig files or API keys.
+
+If the GHCR package is private, configure an image pull secret in the cluster or make the package public.
 
 ## Monitoring
 
-The API exposes Prometheus counters at `/metrics`, including upload and question counts. Compose starts Prometheus and Grafana with a provisioned Prometheus datasource. Kubernetes includes a `ServiceMonitor` for clusters running the Prometheus Operator; enable it with `monitoring.serviceMonitor=true` in Helm.
+- FastAPI exposes Prometheus metrics at `/metrics`.
+- Docker Compose includes Prometheus and Grafana.
+- Kubernetes includes a `ServiceMonitor` for Prometheus Operator installations.
+- Configure Grafana to use Prometheus at `http://prometheus:9090` inside Compose.
 
-## Security decisions
+## Security
 
-- API keys are read only from environment variables or Kubernetes Secrets.
-- `.env` is ignored and no keys are present in source code.
-- Upload size, filename suffix, MIME type, and PDF magic bytes are checked.
-- Logs contain operational metadata, never API keys or document text.
-- Database and OpenAI calls are not made when configuration is absent.
-- The answer prompt forbids using knowledge outside retrieved context.
-- Container processes run as a non-root user and have resource limits in Kubernetes.
+- Secrets are loaded from environment variables or Kubernetes Secrets.
+- `.env` and credentials are ignored by Git.
+- Uploaded filenames are validated and stored using generated UUID filenames.
+- PDF size and content signatures are checked.
+- Stored paths are restricted to the configured upload directory during deletion.
+- Logs do not include API keys or document contents.
+- Containers run as a non-root user.
 
-## Future improvements
+## Project structure
 
-Add authentication and per-user document ownership, conversation/chat history, asynchronous background indexing, antivirus scanning, OCR for scanned PDFs, rate limiting, encryption at rest, richer dashboards, migrations, and end-to-end tests against disposable PostgreSQL and mocked OpenAI services.
+```text
+app/
+  main.py       FastAPI endpoints and request handling
+  config.py     Environment configuration
+  database.py   PostgreSQL and pgvector persistence
+  models.py     Pydantic API schemas
+  rag.py        PDF extraction, chunking, embeddings, retrieval
+  ui.py         Streamlit frontend
+tests/          Unit and API integration tests
+k8s/            Kubernetes manifests
+helm/           Helm chart
+monitoring/     Prometheus and Grafana configuration
+```
+
+## Roadmap
+
+- Conversation IDs and persistent chat history
+- Authentication and per-user document ownership
+- Background indexing jobs
+- OCR for scanned PDFs
+- Rate limiting and antivirus scanning
+- Encryption at rest
+- Provider-specific automated cloud deployment
